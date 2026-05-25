@@ -1,0 +1,122 @@
+--===================================================================================--
+--            APEX TIER MASTER KILLER ENGINE v4.0 - DELTA STABLE                     --
+--===================================================================================--
+task.wait(2) -- Allow game environment to fully initialize before running engine
+
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local CoreGui = game:GetService("CoreGui")
+
+getgenv().Top1ApexEngine = true
+
+local MELEE_HIT_RANGE = 6.5     
+local PREDICTION_FACTOR = 0.45   
+local LOW_HP_THRESHOLD = 35
+local COOLDOWNS = { SkillA = 0, SkillB = 0, SkillC = 0 }
+local lastPosition = Vector3.new(0,0,0)
+local stuckDuration = 0
+
+-- UI Initialization
+local function createStatusUI()
+    if CoreGui:FindFirstChild("ApexEngineStatus") then CoreGui.ApexEngineStatus:Destroy() end
+    local screenGui = Instance.new("ScreenGui", CoreGui)
+    screenGui.Name = "ApexEngineStatus"
+    
+    local statusLabel = Instance.new("TextLabel", screenGui)
+    statusLabel.Size = UDim2.new(0, 260, 0, 40)
+    statusLabel.Position = UDim2.new(0.5, -130, 0, 10)
+    statusLabel.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+    statusLabel.BorderColor3 = Color3.fromRGB(0, 255, 0)
+    statusLabel.BorderSizePixel = 2
+    statusLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
+    statusLabel.Font = Enum.Font.Code
+    statusLabel.TextSize = 16
+    statusLabel.Text = "[!] ENGINE INITIALIZED"
+    statusLabel.BackgroundTransparency = 0.2
+    statusLabel.Active = true
+    statusLabel.Draggable = true
+    return statusLabel
+end
+
+local StatusUI = createStatusUI()
+
+-- Functions (Sense, Target, Attack, Archetype, Skills)
+local function applyKillerSense(targetChar)
+    if not targetChar:FindFirstChild("SweatHighlight") then
+        local h = Instance.new("Highlight", targetChar)
+        h.Name = "SweatHighlight"
+        h.FillColor = Color3.fromRGB(255, 0, 0)
+        h.FillTransparency = 0.5
+    end
+end
+
+local function getOptimalSurvivor()
+    local myChar = LocalPlayer.Character
+    if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then return nil end
+    local myRoot = myChar.HumanoidRootPart
+    local bestTarget, shortestDist, foundLowHP = nil, 60, false
+
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+            local root = p.Character.HumanoidRootPart
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 then
+                local dist = (myRoot.Position - root.Position).Magnitude
+                if hum.Health <= LOW_HP_THRESHOLD and dist <= shortestDist then
+                    shortestDist = dist
+                    bestTarget = p.Character
+                    foundLowHP = true
+                elseif not foundLowHP and dist < shortestDist then
+                    shortestDist = dist
+                    bestTarget = p.Character
+                end
+            end
+        end
+    end
+    if bestTarget then applyKillerSense(bestTarget) end
+    return bestTarget
+end
+
+local function castSkillRemote(name, data)
+    pcall(function()
+        local remotes = game:GetService("ReplicatedStorage"):FindFirstChild("Remotes") or game:GetService("ReplicatedStorage"):FindFirstChild("Events")
+        if remotes and remotes:FindFirstChild(name) then
+            remotes[name]:FireServer(data)
+        end
+    end)
+end
+
+-- Core Runtime Loop
+task.spawn(function()
+    while getgenv().Top1ApexEngine do
+        task.wait(0.02)
+        pcall(function()
+            local char = LocalPlayer.Character
+            if not char then return end
+            local root = char:FindFirstChild("HumanoidRootPart")
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            
+            local target = getOptimalSurvivor()
+            if target and target:FindFirstChild("HumanoidRootPart") then
+                local tRoot = target.HumanoidRootPart
+                hum:MoveTo(tRoot.Position + (tRoot.Velocity * PREDICTION_FACTOR))
+                
+                if (root.Position - lastPosition).Magnitude < 0.3 then
+                    stuckDuration += 0.02
+                    if stuckDuration > 0.25 then hum.Jump = true stuckDuration = 0 end
+                else stuckDuration = 0 end
+                lastPosition = root.Position
+
+                if StatusUI then 
+                    StatusUI.BorderColor3 = Color3.fromRGB(0, 255, 0)
+                    StatusUI.Text = "[HUNTING] " .. target.Name 
+                end
+            else
+                if StatusUI then 
+                    StatusUI.BorderColor3 = Color3.fromRGB(255, 255, 0)
+                    StatusUI.Text = "[IDLE] SCANNING..." 
+                end
+            end
+        end)
+    end
+end)
